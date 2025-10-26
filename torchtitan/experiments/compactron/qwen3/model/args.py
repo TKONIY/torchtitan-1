@@ -20,7 +20,7 @@ from torchtitan.protocols.train_spec import BaseModelArgs
 from torchtitan.tools.logging import logger
 
 from compactron.moe import MoEArgs
-from compactron.core import HybridRecomputeOffloadPlanner
+from compactron.core import CompactronContext
 
 
 @dataclass
@@ -53,7 +53,6 @@ class Qwen3ModelArgs(BaseModelArgs):
 
     # Compactron params
     compactron_enabled: bool = False
-    compactron_planner: Optional[HybridRecomputeOffloadPlanner] = None
 
     def update_from_config(self, job_config: JobConfig, **kwargs) -> None:
         seq_len = job_config.training.seq_len
@@ -69,8 +68,7 @@ class Qwen3ModelArgs(BaseModelArgs):
 
         self.compactron_enabled = job_config.compactron.enabled
         if self.compactron_enabled:
-            self.compactron_planner = HybridRecomputeOffloadPlanner(self)
-
+            CompactronContext.initialize(self)
 
     def get_nparams_and_flops(
         self, model: nn.Module, seq_len: int

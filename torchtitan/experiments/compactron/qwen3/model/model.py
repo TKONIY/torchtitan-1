@@ -24,8 +24,8 @@ from torchtitan.models.moe import MoE
 from torchtitan.protocols.model import AttentionMasksType
 from torchtitan.protocols.train_spec import ModelProtocol
 
+from compactron.core import CompactronContext
 from compactron.moe import SequenceOffloadingMoE
-from compactron.core import HybridRecomputeOffloadPlanner
 
 
 from .args import Qwen3ModelArgs
@@ -317,7 +317,6 @@ class TransformerBlock(nn.Module):
                     model_args.moe_args,
                     dim=model_args.dim,
                     hidden_dim=model_args.moe_inter_dim,
-                    planner=model_args.compactron_planner,
                 )
             else:
                 self.moe = MoE(
@@ -496,8 +495,8 @@ class Qwen3Model(nn.Module, ModelProtocol):
             torch.Tensor: Output logits after applying the Transformer model.
 
         """
-        if self.model_args.compactron_planner:
-            self.model_args.compactron_planner.reset()
+        if CompactronContext.get_instance() is not None:
+            CompactronContext.get_instance().reset()
 
         # passthrough for nonexistent layers, allows easy configuration of pipeline parallel stages
         h = self.tok_embeddings(tokens) if self.tok_embeddings else tokens

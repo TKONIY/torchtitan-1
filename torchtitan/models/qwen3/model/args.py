@@ -18,10 +18,15 @@ from torchtitan.protocols.train_spec import BaseModelArgs
 
 from torchtitan.tools.logging import logger
 
+@dataclass
+class ContextParallelArgs:
+    cp_size: int = 1
+    cp_rank: int = 0
+    num_chunks: int = 1
 
 @dataclass
 class Qwen3ModelArgs(BaseModelArgs):
-
+    
     dim: int = 1024
     n_layers: int = 28
     n_heads: int = 16
@@ -46,6 +51,9 @@ class Qwen3ModelArgs(BaseModelArgs):
     moe_enabled: bool = False
     moe_inter_dim: int = 768
     moe_args: MoEArgs = field(default_factory=MoEArgs)
+
+    # CP params
+    cp_args: ContextParallelArgs | None = None
 
     def update_from_config(self, job_config: JobConfig, **kwargs) -> None:
         seq_len = job_config.training.seq_len

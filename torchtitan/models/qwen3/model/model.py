@@ -24,7 +24,7 @@ from torchtitan.models.moe import MoE
 from torchtitan.protocols.model import AttentionMasksType
 from torchtitan.protocols.train_spec import ModelProtocol
 
-from .args import Qwen3ModelArgs
+from .args import Qwen3ModelArgs, ContextParallelArgs
 
 
 # Adapted from https://github.com/pytorch/torchtune/blob/main/torchtune/models/qwen2/_positional_embeddings.py
@@ -53,8 +53,7 @@ def rotate_half(x: torch.Tensor) -> torch.Tensor:
     x2 = x[..., x.shape[-1] // 2 :]
     return torch.cat((-x2, x1), dim=-1)
 
-
-def reshape_for_broadcast(rope_cache: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+def reshape_for_broadcast(rope_cache: torch.Tensor, x: torch.Tensor, cp_args: ContextParallelArgs | None = None) -> torch.Tensor:
     """
     Reshape frequency tensor (represented by cos, sin) for broadcasting it with another tensor.
 
@@ -74,21 +73,31 @@ def reshape_for_broadcast(rope_cache: torch.Tensor, x: torch.Tensor) -> torch.Te
     ndim = x.ndim
     assert ndim > 1
     _, seqlen, _, head_dim = x.shape
-    rope_cache = rope_cache[0:seqlen]
+
+    
+    # Context Parallelism enabled
+    if cp_args is not None and cp_args.cp_size > 1:
+        rank = cp_args.cp_rank
+    else:
+        rank = 0
+
+    print(f"torch rank: {torch.distributed.get_rank()}, cp_rank: {rank}, seqlen: {seqlen}, head_dim: {head_dim}")
+    rope_cache = rope_cache[seqlen*rank : seqlen*(rank+1)]
+
     # The shape of rope_cache is (seqlen, head_dim * 2) because we concate cos and sin
     assert rope_cache.shape == (seqlen, head_dim * 2)
     shape = [-1, seqlen, 1, head_dim * 2]
     return rope_cache.view(*shape)
 
-
 def apply_rotary_emb(
-    xq: torch.Tensor, xk: torch.Tensor, rope_cache: torch.Tensor
+    xq: torch.Tensor, xk: torch.Tensor, rope_cache: torch.Tensor, 
+    cp_args: ContextParallelArgs | None = None
 ) -> tuple[torch.Tensor, torch.Tensor]:
     # input tensor x has shape [bsz, seq_len, num_heads, head_dim]
     head_dim = xq.shape[-1]
 
     # reshape for broadcast
-    rope_cache = reshape_for_broadcast(rope_cache, xq)
+    rope_cache = reshape_for_broadcast(rope_cache, xq, cp_args)
 
     # [bsz, seq_len, 1, head_dim]
     cos = rope_cache[..., :head_dim].to(dtype=xq.dtype, device=xq.device)
@@ -144,6 +153,7 @@ class Attention(nn.Module):
         self.head_dim = model_args.head_dim
         self.scaling = self.head_dim**-0.5
         self.use_flex_attn = getattr(model_args, "use_flex_attn", False)
+        self.cp_args = model_args.cp_args
 
         # RMSNorm added here to the here to include the q-k norm
         # This is one of the main differences between Llama3 and Qwen3
@@ -216,7 +226,7 @@ class Attention(nn.Module):
             xk = self.k_norm(xk)
 
         # Apply rotary embedding
-        xq, xk = apply_rotary_emb(xq, xk, rope_cache)
+        xq, xk = apply_rotary_emb(xq, xk, rope_cache, cp_args=self.cp_args)
 
         # repeat k/v heads if n_kv_heads < n_heads
         keys = repeat_kv(xk, self.n_rep)  # (bs, seqlen, n_local_heads, head_dim)
